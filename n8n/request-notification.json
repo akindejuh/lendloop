@@ -7,7 +7,10 @@
       "name": "Request webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
-      "position": [0, 0],
+      "position": [
+        0,
+        0
+      ],
       "webhookId": "lendloop-request",
       "parameters": {
         "httpMethod": "POST",
@@ -23,9 +26,12 @@
       "name": "Verify signature",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [220, 0],
+      "position": [
+        220,
+        0
+      ],
       "parameters": {
-        "jsCode": "const crypto = require('crypto');\nconst MAX_AGE_SECONDS = 300;\n\n// Convex signs \"<unix seconds>.<raw body>\" with N8N_WEBHOOK_SECRET. The raw\n// bytes are used, never the parsed JSON, because re-serialising can change them.\nconst item = $input.first();\nconst timestamp = String(item.json.headers['x-lendloop-timestamp'] ?? '');\nconst signature = String(item.json.headers['x-lendloop-signature'] ?? '');\nconst raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n\nconst expected = crypto\n  .createHmac('sha256', $env.N8N_WEBHOOK_SECRET)\n  .update(`${timestamp}.${raw}`)\n  .digest('hex');\nconst age = Math.abs(Date.now() / 1000 - Number(timestamp));\n\nlet reason = null;\nif (!/^\\d+$/.test(timestamp) || !signature) reason = 'missing signature headers';\nelse if (age > MAX_AGE_SECONDS) reason = 'stale timestamp';\nelse if (\n  signature.length !== expected.length ||\n  !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))\n) reason = 'bad signature';\n\nif (reason) return [{ json: { valid: false, reason } }];\n\n// Keep only the fields the notification uses.\nconst p = JSON.parse(raw);\nreturn [{\n  json: {\n    valid: true,\n    event: p.event,\n    eventId: p.eventId,\n    to: { name: p.recipient.name, email: p.recipient.email },\n    toolName: p.toolName,\n    startDate: p.startDate,\n    endDate: p.endDate,\n  },\n}];"
+        "jsCode": "const crypto = require('crypto');\nconst MAX_AGE_SECONDS = 300;\n\n// Convex signs \"<unix seconds>.<raw body>\" with N8N_WEBHOOK_SECRET. The raw\n// bytes are used, never the parsed JSON, because re-serialising can change them.\n// Nothing here throws on a bad request: an unsigned or broken call gets a 401\n// instead of triggering the error workflow.\nconst item = $input.first();\nconst timestamp = String(item.json.headers['x-lendloop-timestamp'] ?? '');\nconst signature = String(item.json.headers['x-lendloop-signature'] ?? '');\nconst reject = (reason) => [{ json: { valid: false, reason } }];\n\nif (!/^\\d+$/.test(timestamp) || !/^[0-9a-f]{64}$/.test(signature)) {\n  return reject('missing signature headers');\n}\nif (Math.abs(Date.now() / 1000 - Number(timestamp)) > MAX_AGE_SECONDS) {\n  return reject('stale timestamp');\n}\n\nlet raw;\ntry {\n  raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n} catch {\n  return reject('missing body');\n}\nconst expected = crypto\n  .createHmac('sha256', $env.N8N_WEBHOOK_SECRET)\n  .update(`${timestamp}.${raw}`)\n  .digest('hex');\nif (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {\n  return reject('bad signature');\n}\n\n// Keep only the fields the notification uses.\nconst p = JSON.parse(raw);\nreturn [{\n  json: {\n    valid: true,\n    event: p.event,\n    eventId: p.eventId,\n    to: { name: p.recipient.name, email: p.recipient.email },\n    toolName: p.toolName,\n    startDate: p.startDate,\n    endDate: p.endDate,\n  },\n}];\n"
       }
     },
     {
@@ -33,7 +39,10 @@
       "name": "Signature valid?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
-      "position": [440, 0],
+      "position": [
+        440,
+        0
+      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -64,7 +73,10 @@
       "name": "Send notification (mock)",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [660, -100],
+      "position": [
+        660,
+        -100
+      ],
       "parameters": {
         "jsCode": "// Mock channel: the message is recorded in this execution's output (see\n// Executions in n8n). Swap this node for Email, Slack or Discord in production.\nconst n = $input.first().json;\nconst dates = `${n.startDate} to ${n.endDate}`;\nconst text = {\n  'request.pending': `Hi ${n.to.name}, someone asked to borrow your ${n.toolName} (${dates}). Open LendLoop to approve or decline.`,\n  'request.approved': `Hi ${n.to.name}, your request for the ${n.toolName} (${dates}) was approved.`,\n  'request.declined': `Hi ${n.to.name}, your request for the ${n.toolName} (${dates}) was declined.`,\n  'request.returned': `Hi ${n.to.name}, the return of the ${n.toolName} has been recorded. Thanks for borrowing.`,\n}[n.event];\nif (!text) throw new Error(`Unknown event ${n.event}`);\n\nreturn [{\n  json: {\n    channel: 'mock',\n    eventId: n.eventId,\n    to: n.to.email,\n    text,\n    sentAt: new Date().toISOString(),\n  },\n}];"
       },
@@ -77,7 +89,10 @@
       "name": "Respond OK",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
-      "position": [880, -100],
+      "position": [
+        880,
+        -100
+      ],
       "parameters": {
         "respondWith": "json",
         "responseBody": "={{ { \"ok\": true, \"eventId\": $json.eventId } }}",
@@ -91,7 +106,10 @@
       "name": "Respond 401",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
-      "position": [660, 100],
+      "position": [
+        660,
+        100
+      ],
       "parameters": {
         "respondWith": "json",
         "responseBody": "{ \"error\": \"invalid signature\" }",
