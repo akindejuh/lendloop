@@ -10,85 +10,150 @@ Stack: Next.js 16 (App Router), TypeScript, Clerk, Convex, n8n 2.x (Docker).
 
 ## Local setup
 
-Requirements: Node 22, pnpm, Docker.
+Everything runs on your own machine. You need one free account (Clerk) and three programs, and you will
+end up with three terminal windows open: Convex, n8n (in Docker), and the Next.js app.
+
+### 0. Install the tools
+
+| Tool    | Why                                     | Check it works                       |
+| ------- | --------------------------------------- | ------------------------------------ |
+| Node 22 | Runs the app and the Convex CLI         | `node -v` prints `v22.x`             |
+| pnpm    | Installs packages (ships with Node)     | `corepack enable`, then `pnpm -v`    |
+| Docker  | Runs n8n                                | Docker Desktop is open, `docker ps` works |
+
+If `node -v` shows another version, install 22 with [nvm](https://github.com/nvm-sh/nvm):
+`nvm install 22 && nvm use 22`. pnpm fails with odd errors on older Node versions.
+
+Accounts: a free [Clerk](https://clerk.com) account (sign-in). Convex needs no account when run
+locally, and n8n asks you to create a local login the first time you open it.
+
+Then, in the project folder:
 
 ```bash
 pnpm install
+cp .env.example .env   # n8n settings, filled in step 3
 ```
 
-### 1. Convex
+### 1. Convex (terminal 1)
 
 ```bash
-npx convex dev
+pnpm dev:convex
 ```
 
-On first run it asks how to configure the project. Choose a cloud dev deployment (needs a
-free Convex account) or a local deployment that needs no account. It writes `CONVEX_DEPLOYMENT` and
-`NEXT_PUBLIC_CONVEX_URL` to `.env.local`. Keep it running.
+The first time, it asks how to set up the project. Choose a **local deployment** (no account
+needed). It writes `CONVEX_DEPLOYMENT`, `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL`
+to `.env.local` and starts a local backend on ports 3210 (app) and 3211 (HTTP endpoints for n8n).
+
+It will then stop with an error about `CLERK_JWT_ISSUER_DOMAIN`. That is expected: step 2 fixes
+it. Leave this terminal open for the rest of the setup. It redeploys whenever a file in `convex/`
+changes.
+
+All the `pnpm exec convex ...` commands below are run in a **second terminal**, in the project
+folder.
 
 ### 2. Clerk
 
-1. Create a Clerk application and copy its keys into `.env.local`
-   (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`).
-2. In the Clerk dashboard open **Integrations**, enable **Convex**, and copy the Frontend API
-   URL it shows.
-3. On the **Sessions** page, add the email and name claims to the session token. Convex needs
-   the email to send notifications and the name to show to other members (without it, users
-   show as "Neighbor"):
-   `{ "email": "{{user.primary_email_address}}", "name": "{{user.full_name}}" }`.
-4. Tell Convex about it:
-
-```bash
-npx convex env set CLERK_JWT_ISSUER_DOMAIN https://your-app.clerk.accounts.dev
-```
+1. In the Clerk dashboard, create an application (email sign-in is enough).
+2. **API keys** page: copy both keys into `.env.local`, below the lines Convex wrote:
+   ```
+   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
+   CLERK_SECRET_KEY=sk_test_...
+   ```
+3. **Integrations** page: enable **Convex**, and copy the Frontend API URL it shows
+   (`https://<something>.clerk.accounts.dev`).
+4. **Sessions** page, **Customize session token**: paste these claims and save. Convex needs the
+   email to send notifications and the name to show to other members (without it, users show as
+   "Neighbor"):
+   ```json
+   { "email": "{{user.primary_email_address}}", "name": "{{user.full_name}}" }
+   ```
+5. Tell Convex to trust Clerk, using the URL from step 3:
+   ```bash
+   pnpm exec convex env set CLERK_JWT_ISSUER_DOMAIN https://<something>.clerk.accounts.dev
+   ```
+   Terminal 1 now deploys and prints "Convex functions ready!".
 
 ### 3. Shared secrets
 
-Two secrets, one per direction. Generate both:
+Convex and n8n sign every call to each other. There are two secrets, one per direction, and you
+make them up yourself. Generate two different random values:
 
 ```bash
-openssl rand -hex 32   # N8N_WEBHOOK_SECRET
-openssl rand -hex 32   # N8N_TO_CONVEX_SECRET
+openssl rand -hex 32   # first:  N8N_WEBHOOK_SECRET
+openssl rand -hex 32   # second: N8N_TO_CONVEX_SECRET
 ```
 
-Set them on the Convex deployment, along with the n8n webhook URL:
+Give them to Convex, along with the address of the n8n webhook:
 
 ```bash
-npx convex env set N8N_WEBHOOK_SECRET <first>
-npx convex env set N8N_TO_CONVEX_SECRET <second>
-npx convex env set N8N_REQUEST_WEBHOOK_URL http://localhost:5678/webhook/lendloop-request
+pnpm exec convex env set N8N_WEBHOOK_SECRET <first>
+pnpm exec convex env set N8N_TO_CONVEX_SECRET <second>
+pnpm exec convex env set N8N_REQUEST_WEBHOOK_URL http://localhost:5678/webhook/lendloop-request
 ```
 
-And put the same two values in `.env` next to `docker-compose.yml` (see `.env.example`).
+And put the **same two values** in `.env` (the file you copied in step 0). Leave
+`CONVEX_SITE_URL` as it is. Never commit `.env` or `.env.local`; both are in `.gitignore`.
 
-### 4. n8n
+### 4. n8n (Docker)
+
+With Docker Desktop running:
 
 ```bash
-docker compose up -d
-pnpm n8n:import
+docker compose up -d   # downloads n8n the first time, then runs it in the background
+pnpm n8n:import        # loads the three workflows from n8n/ and switches them on
 ```
 
-`n8n:import` imports the three workflows from `n8n/`, publishes them and restarts n8n so the
-error workflow is picked up. Open http://localhost:5678 and create the local owner login to
-see the workflows and their executions.
+Open http://localhost:5678 and create the local owner login. You should see three active
+workflows. Every run, successful or not, is listed under **Executions**; that is where the mock
+notification messages appear.
 
-Networking: n8n reaches Convex at `CONVEX_SITE_URL` (default
-`http://host.docker.internal:3211`, the local Convex HTTP actions port). With a cloud Convex
-deployment, set it to the `https://<name>.convex.site` URL instead, and expose n8n to Convex
-with a tunnel (for example `cloudflared tunnel --url http://localhost:5678`), then point
-`N8N_REQUEST_WEBHOOK_URL` at the tunnel.
+Networking: n8n reaches Convex at `CONVEX_SITE_URL` (`http://host.docker.internal:3211`, which
+is how a container reaches your machine). With a cloud Convex deployment, set it to the
+`https://<name>.convex.site` URL instead, expose n8n with a tunnel (for example
+`cloudflared tunnel --url http://localhost:5678`), and point `N8N_REQUEST_WEBHOOK_URL` at the
+tunnel.
 
-### 5. Run the app
+### 5. Run the app (terminal 3)
 
 ```bash
 pnpm dev
 ```
 
-Open http://localhost:3000, sign in, then make yourself an admin:
+Open http://localhost:3000 and sign up. To try borrowing you need a second user: sign up again in
+a private window. Clerk development instances accept test addresses such as
+`you+clerk_test@example.com`, with the verification code `424242`.
+
+Make yourself an admin (use the email you signed up with; you must have signed in once):
 
 ```bash
-npx convex run users:setRole '{"email":"you@example.com","role":"admin"}'
+pnpm exec convex run users:setRole '{"email":"you@example.com","role":"admin"}'
 ```
+
+Refresh the page and an **Admin** link appears.
+
+### Starting it again later
+
+Settings are saved, so later you only need:
+
+```bash
+pnpm dev:convex        # terminal 1
+docker compose up -d   # n8n, if it is not already running
+pnpm dev               # terminal 2
+```
+
+`docker compose down` stops n8n; its workflows and login are kept for next time.
+
+### If something looks wrong
+
+| You see                                                     | Cause and fix                                                                                    |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Convex stops with an error about `CLERK_JWT_ISSUER_DOMAIN`  | Step 2.5 not done yet.                                                                           |
+| "The sign-in token has no email claim"                      | Session token claims (step 2.4) missing. Add them, then sign out and back in.                    |
+| Names show as "Neighbor"                                    | The `name` claim is missing, or the Clerk user has no first/last name.                           |
+| "Automation is not configured" on a request                 | Convex has no `N8N_REQUEST_WEBHOOK_URL` or `N8N_WEBHOOK_SECRET` (step 3).                         |
+| "Notification could not be delivered after 3 attempts"      | n8n is not running or the workflows are not imported (step 4), or the two secrets do not match. |
+| `docker compose up` refuses to start                        | `.env` is missing a secret (step 3).                                                             |
+| pnpm errors such as `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` | Wrong Node version. `nvm use 22`.                                                              |
 
 ### Checks
 
@@ -103,7 +168,7 @@ pnpm build
 
 | Where        | Name                                | Purpose                                |
 | ------------ | ----------------------------------- | -------------------------------------- |
-| `.env.local` | `CONVEX_DEPLOYMENT`                 | Written by `npx convex dev`            |
+| `.env.local` | `CONVEX_DEPLOYMENT`                 | Written by `pnpm dev:convex`           |
 | `.env.local` | `NEXT_PUBLIC_CONVEX_URL`            | Convex client URL                      |
 | `.env.local` | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk frontend key                     |
 | `.env.local` | `CLERK_SECRET_KEY`                  | Clerk server key (used by `proxy.ts`)  |
