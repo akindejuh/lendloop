@@ -10,8 +10,9 @@ Stack: Next.js 16 (App Router), TypeScript, Clerk, Convex, n8n 2.x (Docker).
 
 ## Local setup
 
-Everything runs on your own machine. You need one free account (Clerk) and three programs, and you will
-end up with three terminal windows open: Convex, n8n (in Docker), and the Next.js app.
+Everything runs on your own machine. You need one free account (Clerk) and three programs. You will
+use three terminal windows in the project folder: one running Convex, one for setup commands, and
+one running the Next.js app. n8n runs in the background in Docker.
 
 ### 0. Install the tools
 
