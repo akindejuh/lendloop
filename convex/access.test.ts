@@ -78,6 +78,17 @@ describe("requests", () => {
     expect((await bob.query(api.requests.mine, {}))[0].status).toBe("returned");
   });
 
+  test("a borrower cannot request a tool again until the open request is closed", async () => {
+    const { alice, bob, toolId, requestId } = await world();
+    const day = todayUtc();
+    const again = () => bob.mutation(api.requests.create, { toolId, startDate: day, endDate: day });
+    await expect(again()).rejects.toThrow(/pending request/);
+    await alice.mutation(api.requests.decide, { requestId, decision: "approved" });
+    await expect(again()).rejects.toThrow(/marked returned/);
+    await alice.mutation(api.requests.markReturned, { requestId });
+    await expect(again()).resolves.toBeDefined();
+  });
+
   test("a user cannot borrow their own tool", async () => {
     const { alice, toolId } = await world();
     const day = todayUtc();

@@ -67,6 +67,21 @@ export const create = mutation({
     if (startDate < todayUtc()) throw new ConvexError("Start date is in the past.");
     if (endDate < startDate) throw new ConvexError("End date is before start date.");
 
+    // One open request per tool per borrower: no stacking while one is pending or still on loan.
+    for (const status of ["pending", "approved"] as const) {
+      const open = await ctx.db
+        .query("requests")
+        .withIndex("by_tool_status", (q) => q.eq("toolId", toolId).eq("status", status))
+        .collect();
+      if (open.some((r) => r.borrowerId === me._id)) {
+        throw new ConvexError(
+          status === "pending"
+            ? "You already have a pending request for this tool."
+            : "You still have this tool. It must be marked returned before you request it again.",
+        );
+      }
+    }
+
     const requestId = await ctx.db.insert("requests", {
       toolId,
       ownerId: tool.ownerId,
