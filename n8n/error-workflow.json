@@ -1,0 +1,87 @@
+{
+  "id": "lendloopErrors01",
+  "name": "LendLoop: Error handler",
+  "nodes": [
+    {
+      "id": "c0c1d2e3-0003-4000-8000-000000000001",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {}
+    },
+    {
+      "id": "c0c1d2e3-0003-4000-8000-000000000002",
+      "name": "Sign failure report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\n// HMAC-SHA256 over \"<unix seconds>.<raw body>\" with the secret from the\n// N8N_TO_CONVEX_SECRET environment variable. Convex rejects anything older\n// than five minutes.\nconst body = JSON.stringify({\n  workflow: $json.workflow?.name ?? 'unknown',\n  executionId: String($json.execution?.id ?? `trigger-${$json.workflow?.id}-${Date.now()}`),\n  node: $json.execution?.lastNodeExecuted ?? 'trigger',\n  message: $json.execution?.error?.message ?? $json.trigger?.error?.message ?? 'unknown error',\n});\nconst timestamp = Math.floor(Date.now() / 1000).toString();\nconst signature = crypto\n  .createHmac('sha256', $env.N8N_TO_CONVEX_SECRET)\n  .update(`${timestamp}.${body}`)\n  .digest('hex');\n\nreturn [{ json: { body, timestamp, signature } }];"
+      }
+    },
+    {
+      "id": "c0c1d2e3-0003-4000-8000-000000000003",
+      "name": "Record failed run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/n8n/failed-runs",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Sign failure report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign failure report": {
+      "main": [
+        [
+          {
+            "node": "Record failed run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {}
+}

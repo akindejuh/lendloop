@@ -1,0 +1,163 @@
+{
+  "id": "lendloopNotify01",
+  "name": "LendLoop: Request notification",
+  "nodes": [
+    {
+      "id": "a0c1d2e3-0001-4000-8000-000000000001",
+      "name": "Request webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [0, 0],
+      "webhookId": "lendloop-request",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "a0c1d2e3-0001-4000-8000-000000000002",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst MAX_AGE_SECONDS = 300;\n\n// Convex signs \"<unix seconds>.<raw body>\" with N8N_WEBHOOK_SECRET. The raw\n// bytes are used, never the parsed JSON, because re-serialising can change them.\nconst item = $input.first();\nconst timestamp = String(item.json.headers['x-lendloop-timestamp'] ?? '');\nconst signature = String(item.json.headers['x-lendloop-signature'] ?? '');\nconst raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n\nconst expected = crypto\n  .createHmac('sha256', $env.N8N_WEBHOOK_SECRET)\n  .update(`${timestamp}.${raw}`)\n  .digest('hex');\nconst age = Math.abs(Date.now() / 1000 - Number(timestamp));\n\nlet reason = null;\nif (!/^\\d+$/.test(timestamp) || !signature) reason = 'missing signature headers';\nelse if (age > MAX_AGE_SECONDS) reason = 'stale timestamp';\nelse if (\n  signature.length !== expected.length ||\n  !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))\n) reason = 'bad signature';\n\nif (reason) return [{ json: { valid: false, reason } }];\n\n// Keep only the fields the notification uses.\nconst p = JSON.parse(raw);\nreturn [{\n  json: {\n    valid: true,\n    event: p.event,\n    eventId: p.eventId,\n    to: { name: p.recipient.name, email: p.recipient.email },\n    toolName: p.toolName,\n    startDate: p.startDate,\n    endDate: p.endDate,\n  },\n}];"
+      }
+    },
+    {
+      "id": "a0c1d2e3-0001-4000-8000-000000000003",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [440, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a0c1d2e3-0001-4000-8000-000000000004",
+      "name": "Send notification (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, -100],
+      "parameters": {
+        "jsCode": "// Mock channel: the message is recorded in this execution's output (see\n// Executions in n8n). Swap this node for Email, Slack or Discord in production.\nconst n = $input.first().json;\nconst dates = `${n.startDate} to ${n.endDate}`;\nconst text = {\n  'request.pending': `Hi ${n.to.name}, someone asked to borrow your ${n.toolName} (${dates}). Open LendLoop to approve or decline.`,\n  'request.approved': `Hi ${n.to.name}, your request for the ${n.toolName} (${dates}) was approved.`,\n  'request.declined': `Hi ${n.to.name}, your request for the ${n.toolName} (${dates}) was declined.`,\n  'request.returned': `Hi ${n.to.name}, the return of the ${n.toolName} has been recorded. Thanks for borrowing.`,\n}[n.event];\nif (!text) throw new Error(`Unknown event ${n.event}`);\n\nreturn [{\n  json: {\n    channel: 'mock',\n    eventId: n.eventId,\n    to: n.to.email,\n    text,\n    sentAt: new Date().toISOString(),\n  },\n}];"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "a0c1d2e3-0001-4000-8000-000000000005",
+      "name": "Respond OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [880, -100],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": true, \"eventId\": $json.eventId } }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "a0c1d2e3-0001-4000-8000-000000000006",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [660, 100],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"error\": \"invalid signature\" }",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Request webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Send notification (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send notification (mock)": {
+      "main": [
+        [
+          {
+            "node": "Respond OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lendloopErrors01"
+  },
+  "active": false,
+  "pinData": {}
+}
