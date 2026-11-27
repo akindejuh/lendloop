@@ -9,6 +9,7 @@ const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
 export function timeAgo(at: number) {
   const minutes = Math.round((at - Date.now()) / 60_000);
+  if (minutes === 0) return "just now";
   if (Math.abs(minutes) < 60) return relative.format(minutes, "minute");
   const hours = Math.round(minutes / 60);
   if (Math.abs(hours) < 24) return relative.format(hours, "hour");

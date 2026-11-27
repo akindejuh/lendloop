@@ -38,7 +38,7 @@ export function RequestCard({
         <ul className="activity">
           {request.activity.map((a, i) => (
             <li key={i} className={a.status === "failed" ? "error" : undefined}>
-              {a.detail} {timeAgo(a.at)}
+              {a.detail} <span className="muted">· {timeAgo(a.at)}</span>
             </li>
           ))}
         </ul>
